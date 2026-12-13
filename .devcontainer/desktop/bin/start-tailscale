@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Connect this Codespace to your Tailscale network for lower-latency Remote Desktop.
+# The login is stored in /workspaces/.desktop/secrets/tailscale and survives
+# stops and rebuilds. Optional: a Codespaces secret TAILSCALE_AUTHKEY logs in
+# without a browser.
+source /opt/desktop/lib/common.sh
+need_root
+state=$SECRETS/tailscale
+install -d -m 0700 "$state"
+mkdir -p "$DESKTOP_RUN"
+
+if ! tailscale status --json > /dev/null 2>&1; then
+    if ! running tailscaled; then
+        args=(--statedir="$state")
+        # Kernel networking when the container may create a TUN device, else userspace.
+        if [[ ! -c /dev/net/tun ]]; then
+            mkdir -p /dev/net
+            mknod /dev/net/tun c 10 200 2>/dev/null || true
+        fi
+        if [[ ! -c /dev/net/tun ]]; then args+=(--tun=userspace-networking); fi
+        spawn /var/log/tailscaled.log tailscaled "${args[@]}"
+    fi
+    for ((i = 0; i < 20; i++)); do
+        tailscale status --json > /dev/null 2>&1 && break
+        sleep 0.5
+    done
+fi
+status=$(tailscale status --json 2>/dev/null) || {
+    tail -n 30 /var/log/tailscaled.log >&2 || true
+    fail 'Tailscale did not start; see /var/log/tailscaled.log'
+}
+backend=$(printf '%s' "$status" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("BackendState",""))')
+if [[ $backend != Running ]]; then
+    if [[ ${1:-} == --resume-only && -z ${TAILSCALE_AUTHKEY:-} ]]; then
+        info 'Tailscale needs you to log in again: run start-tailscale'
+        exit 0
+    fi
+    args=(--hostname="desktop-${CODESPACE_NAME:-codespace}" --accept-dns=false --accept-routes=false)
+    if [[ -n ${TAILSCALE_AUTHKEY:-} ]]; then
+        key_file=$(mktemp "$DESKTOP_RUN/ts-key.XXXXXX")
+        chmod 600 "$key_file"
+        trap 'rm -f "$key_file"' EXIT
+        printf '%s' "$TAILSCALE_AUTHKEY" > "$key_file"
+        args+=(--auth-key="file:$key_file")
+    fi
+    tailscale up "${args[@]}"
+fi
+info "Remote Desktop address: $(tailscale ip --4 | head -n 1):3389"
+info 'Install Tailscale on your computer, log in with the same account, then connect.'

@@ -1,0 +1,387 @@
+#!/usr/bin/env bash
+# desktop: manage the Ubuntu desktop of this Codespace.
+source /opt/desktop/lib/common.sh
+
+usage() {
+    cat <<'EOF'
+Usage: desktop <command>
+
+  status [--fresh]     time left before GitHub stops the Codespace, real disk and
+                       memory numbers, and why the last session ended
+  why-stopped [--all]  explain how the previous session(s) ended
+  connect              how to connect with Remote Desktop
+  password             change the Remote Desktop password
+  restart              restart the desktop services (keeps your files)
+  stop                 log out and stop the desktop services
+  start                start the desktop services (runs automatically)
+  doctor               diagnostics for troubleshooting
+  presence             report desktop use to GitHub's idle timer (runs as a task)
+EOF
+}
+
+# ------------------------------------------------------------------ setup
+
+ensure_layout() {
+    install -d -m 0755 "$DESKTOP_DATA" "$STATE" "$LOGS" "$PACKAGES"
+    install -d -m 0700 "$SECRETS"
+    if [[ ! -e $DESKTOP_DATA/settings.env ]]; then
+        install -m 0644 "$DESKTOP_ROOT/settings.example.env" "$DESKTOP_DATA/settings.env"
+    fi
+    install -m 0644 "$DESKTOP_ROOT/data-readme.txt" "$DESKTOP_DATA/README.txt"
+}
+
+ensure_timezone() {
+    local tz
+    tz=$(setting TIMEZONE "${TZ:-}")
+    if [[ -n $tz && -f /usr/share/zoneinfo/$tz ]]; then
+        ln -sfn "/usr/share/zoneinfo/$tz" /etc/localtime
+        printf '%s\n' "$tz" > /etc/timezone
+    fi
+}
+
+ensure_password() {
+    local hash password
+    if [[ -s $SECRETS/password.hash ]]; then
+        hash=$(< "$SECRETS/password.hash")
+        usermod -p "$hash" "$DESKTOP_USER"
+        return
+    fi
+    password=$(python3 -c 'import secrets; print(secrets.token_urlsafe(15))')
+    printf '%s:%s\n' "$DESKTOP_USER" "$password" | chpasswd
+    getent shadow "$DESKTOP_USER" | cut -d: -f2 > "$SECRETS/password.hash"
+    chmod 0600 "$SECRETS/password.hash"
+    write_credentials "$password"
+}
+
+write_credentials() {
+    umask 077
+    {
+        echo 'Remote Desktop login for this Codespace'
+        echo "Username: $DESKTOP_USER"
+        echo "Password: $1"
+        echo
+        echo 'Change it with: desktop password'
+    } > "$DESKTOP_DATA/credentials.txt"
+    chmod 0600 "$DESKTOP_DATA/credentials.txt"
+}
+
+ensure_home() {
+    local data=$DESKTOP_DATA/home uid gid
+    uid=$(desktop_uid); gid=$(id -g "$DESKTOP_USER")
+    if [[ ! -d $data ]]; then
+        install -d -m 0750 -o "$uid" -g "$gid" "$data"
+        cp -a /etc/skel/. "$data/"
+        chown -R "$uid:$gid" "$data"
+    fi
+    # Files that VS Code or root put into the home folder stay editable by you.
+    setfacl -m "d:u:$DESKTOP_USER:rwX,u:$DESKTOP_USER:rwX" "$data" 2>/dev/null || true
+    if [[ -L $DESKTOP_HOME ]]; then
+        return
+    fi
+    if ! mountpoint -q "$DESKTOP_HOME"; then
+        install -d -m 0750 -o "$uid" -g "$gid" "$DESKTOP_HOME"
+        if ! mount --bind "$data" "$DESKTOP_HOME" 2>/dev/null; then
+            # Without mount permission, point the home folder at the data instead.
+            rm -rf "${DESKTOP_HOME:?}.image"
+            mv "$DESKTOP_HOME" "$DESKTOP_HOME.image"
+            ln -s "$data" "$DESKTOP_HOME"
+        fi
+    fi
+}
+
+scratch_is_disk() {
+    local fstype
+    fstype=$(findmnt -no FSTYPE --target "$DESKTOP_SCRATCH" 2>/dev/null || true)
+    [[ $fstype != tmpfs && $fstype != ramfs ]] || return 1
+    [[ $(stat -c %d "$DESKTOP_SCRATCH") != $(stat -c %d "$DESKTOP_DATA") ]]
+}
+
+# Caches go to the scratch disk when it is a separate disk: they are rebuilt
+# automatically, so they need not use (or randomly grow) your persistent storage.
+ensure_cache() {
+    local uid gid cache=$DESKTOP_HOME/.cache target=$DESKTOP_SCRATCH/desktop-cache-$DESKTOP_USER
+    local scratch=$DESKTOP_SCRATCH/Scratch bookmarks=$DESKTOP_HOME/.config/gtk-3.0/bookmarks
+    uid=$(desktop_uid); gid=$(id -g "$DESKTOP_USER")
+    install -d -m 0700 -o "$uid" -g "$gid" "$DESKTOP_HOME/.config" "$DESKTOP_HOME/.config/gtk-3.0"
+    touch "$bookmarks"; chown "$uid:$gid" "$bookmarks"
+    sed -i '\#^file://'"$scratch"' #d' "$bookmarks"
+    if scratch_is_disk; then
+        install -d -m 0700 -o "$uid" -g "$gid" "$target"
+        if [[ -d $cache && ! -L $cache ]]; then rm -rf -- "$cache"; fi
+        ln -sfn "$target" "$cache"
+        chown -h "$uid:$gid" "$cache"
+        install -d -m 0755 -o "$uid" -g "$gid" "$scratch"
+        printf '%s\n' 'Everything in this folder is ERASED when the Codespace stops.' \
+            'Use it for large temporary files only. Keep your files in your home folder.' \
+            > "$scratch/README - erased when the Codespace stops.txt"
+        chown "$uid:$gid" "$scratch/README - erased when the Codespace stops.txt"
+        printf 'file://%s Scratch (erased when the Codespace stops)\n' "$scratch" >> "$bookmarks"
+    else
+        if [[ -L $cache ]]; then rm -f -- "$cache"; fi
+        install -d -m 0700 -o "$uid" -g "$gid" "$cache"
+    fi
+}
+
+ensure_tls() {
+    install -d -m 0700 "$SECRETS/xrdp"
+    if [[ ! -s $SECRETS/xrdp/key.pem || ! -s $SECRETS/xrdp/cert.pem ]]; then
+        openssl req -x509 -newkey rsa:3072 -sha256 -days 3650 -nodes \
+            -subj "/CN=${CODESPACE_NAME:-codespace}-desktop" \
+            -keyout "$SECRETS/xrdp/key.pem" -out "$SECRETS/xrdp/cert.pem" 2>/dev/null
+    fi
+    if [[ ! -s $SECRETS/xrdp/rsakeys.ini ]]; then
+        xrdp-keygen xrdp "$SECRETS/xrdp/rsakeys.ini" > /dev/null
+    fi
+    install -m 0644 "$SECRETS/xrdp/cert.pem" /etc/xrdp/cert.pem
+    install -m 0640 -g xrdp "$SECRETS/xrdp/key.pem" /etc/xrdp/key.pem
+    install -m 0640 -g xrdp "$SECRETS/xrdp/rsakeys.ini" /etc/xrdp/rsakeys.ini
+}
+
+ensure_shm() {
+    # Browsers crash with Docker's default 64 MB /dev/shm.
+    local size
+    size=$(df -k --output=size /dev/shm 2>/dev/null | tail -n 1 | tr -d ' ')
+    if [[ $size =~ ^[0-9]+$ ]] && (( size < 1048576 )); then
+        mount -o remount,size=2g /dev/shm 2>/dev/null || info 'Note: /dev/shm is small; browsers may be unstable.'
+    fi
+}
+
+ensure_runtime() {
+    local uid
+    uid=$(desktop_uid)
+    install -d -m 0755 "$DESKTOP_RUN" /run/dbus
+    install -d -m 0700 -o "$uid" -g "$(id -g "$DESKTOP_USER")" "/run/user/$uid"
+    install -d -m 0755 -o xrdp -g xrdp /run/xrdp
+    install -d -m 3777 /run/xrdp/sockdir
+    dbus-uuidgen --ensure
+    dbus-uuidgen --ensure=/etc/machine-id
+}
+
+setup() {
+    need_root
+    ensure_layout
+    ensure_timezone
+    ensure_password
+    ensure_home
+    ensure_cache
+    ensure_tls
+    ensure_runtime
+}
+
+link_workspace() {
+    local ws=$1
+    [[ -d $ws ]] || return 0
+    python3 - "$STATE/setup.json" "$ws" <<'PY'
+import json, sys
+json.dump({"workspace": sys.argv[2]}, open(sys.argv[1], "w"))
+PY
+    # Lets you upload/download desktop files from VS Code's Explorer.
+    if [[ ! -e $ws/desktop-home ]]; then
+        ln -s "$DESKTOP_DATA/home" "$ws/desktop-home"
+    fi
+}
+
+# ------------------------------------------------------------------ services
+
+memory_guard_kib() {
+    local total override
+    total=$(awk '/^MemTotal:/{print $2}' /proc/meminfo)
+    override=$(setting MEMORY_GUARD_MIN_AVAILABLE_MB)
+    if [[ $override =~ ^[0-9]+$ && $override -gt 0 ]]; then
+        echo $(( override * 1024 ))
+        return
+    fi
+    awk -v t="$total" 'BEGIN { v = int(t * 0.15); m = 2048 * 1024; print (v > m ? v : m) }'
+}
+
+start_services() {
+    local guard
+    if ! running dbus-daemon || [[ ! -S /run/dbus/system_bus_socket ]]; then
+        rm -f /run/dbus/pid
+        dbus-daemon --system --fork >> /var/log/dbus-system.log 2>&1 9>&-
+    fi
+    if ! running xrdp-sesman; then
+        rm -f /run/xrdp/xrdp-sesman.pid
+        spawn /var/log/xrdp-sesman.out xrdp-sesman
+    fi
+    if ! running xrdp; then
+        rm -f /run/xrdp/xrdp.pid
+        spawn /var/log/xrdp.out xrdp
+    fi
+    if [[ $(setting MEMORY_GUARD on) != off ]] && ! running earlyoom; then
+        guard=$(memory_guard_kib)
+        # Closes the desktop app using the most memory. Never root processes (VS Code
+        # server, Codespaces agent) and never the desktop's own core.
+        spawn /var/log/earlyoom.log earlyoom -M "$guard,$(( guard * 3 / 4 ))" -s 100,100 -r 0 -p \
+            --sort-by-rss --ignore-root-user \
+            --ignore '^(Xorg|xrdp|xrdp-sesman|xrdp-chansrv|xfce4-session|xfwm4|xfce4-panel|xfdesktop|xfsettingsd|xfconfd|dbus-daemon|pipewire|pipewire-pulse|wireplumber|tailscaled|sshd|xfce4-notifyd|wrapper-2.0|panel-[0-9]+-.*)$' \
+            -N "$DESKTOP_ROOT/lib/memory-guard-hook"
+    fi
+    if ! pgrep -f 'desktopctl.py monitor' > /dev/null; then
+        spawn /var/log/desktop-monitor.log python3 "$DESKTOP_ROOT/lib/desktopctl.py" monitor
+    fi
+    if [[ -s $SECRETS/tailscale/tailscaled.state ]]; then
+        start-tailscale --resume-only 9>&- || true
+    fi
+    learn_idle_timeout 9>&- &
+}
+
+learn_idle_timeout() {
+    local minutes
+    [[ -n ${CODESPACE_NAME:-} && -n ${GITHUB_TOKEN:-} ]] || return 0
+    minutes=$(GH_TOKEN=$GITHUB_TOKEN timeout 10 gh api "/user/codespaces/$CODESPACE_NAME" \
+        --jq .idle_timeout_minutes 2>/dev/null) || return 0
+    [[ $minutes =~ ^[0-9]+$ ]] && ctl set-idle-timeout "$minutes"
+}
+
+wait_for_rdp() {
+    local i
+    for ((i = 0; i < 30; i++)); do
+        ss -ltn 2>/dev/null | grep -q ':3389 ' && return 0
+        sleep 0.5
+    done
+    return 1
+}
+
+start() {
+    need_root
+    exec 9> /run/desktop.lock
+    flock -w 120 9 || fail 'Another desktop command is still running.'
+    setup
+    ensure_shm
+    start_services
+    wait_for_rdp || fail 'Remote Desktop did not start. Run: desktop doctor'
+    if [[ ${1:-} != --quiet ]]; then
+        info 'Ubuntu desktop is running. Run "desktop connect" for connection steps.'
+    fi
+}
+
+stop_sessions() {
+    local uid i
+    uid=$(desktop_uid)
+    # Let apps close normally first (browsers save their session).
+    pkill -TERM -u "$uid" 2>/dev/null || true
+    for ((i = 0; i < ${1:-10}; i++)); do
+        pgrep -u "$uid" > /dev/null || break
+        sleep 0.5
+    done
+    pkill -KILL -u "$uid" 2>/dev/null || true
+    sync
+}
+
+stop() {
+    need_root
+    exec 9> /run/desktop.lock
+    flock -w 120 9 || fail 'Another desktop command is still running.'
+    stop_sessions 20
+    pkill -x xrdp 2>/dev/null || true
+    pkill -x xrdp-sesman 2>/dev/null || true
+    pkill -x earlyoom 2>/dev/null || true
+    pkill -f 'desktopctl.py monitor' 2>/dev/null || true
+    info 'Desktop stopped. Start it again with: desktop start'
+}
+
+# ------------------------------------------------------------------ user commands
+
+connect() {
+    local ts=""
+    if tailscale status --json > /dev/null 2>&1; then ts=$(tailscale ip --4 2>/dev/null | head -n 1 || true); fi
+    cat <<EOF
+Connect with Remote Desktop (Windows: "Remote Desktop Connection"; macOS: "Windows App";
+Linux: Remmina or FreeRDP):
+
+  Option A - GitHub CLI tunnel (no extra account):
+    On your computer run:  gh codespace ports forward 3389:13389 --codespace ${CODESPACE_NAME:-<name>}
+    Keep it running and connect to:  localhost:13389
+
+  Option B - Tailscale (lower latency):
+    Run start-tailscale here once, then connect to:  ${ts:-<tailscale IP>}:3389
+
+Username and password: cat $DESKTOP_DATA/credentials.txt
+Tip: keep this Codespace's browser tab (or VS Code) open while you use the desktop.
+GitHub's idle timeout only counts activity here; the "Desktop activity" task reports
+your desktop use to it.
+EOF
+}
+
+change_password() {
+    need_root
+    local p1 p2
+    read -rsp "New Remote Desktop password for $DESKTOP_USER: " p1; echo
+    read -rsp 'Repeat it: ' p2; echo
+    [[ $p1 == "$p2" ]] || fail 'The passwords do not match.'
+    (( ${#p1} >= 8 )) || fail 'Use at least 8 characters.'
+    printf '%s:%s\n' "$DESKTOP_USER" "$p1" | chpasswd
+    getent shadow "$DESKTOP_USER" | cut -d: -f2 > "$SECRETS/password.hash"
+    chmod 0600 "$SECRETS/password.hash"
+    write_credentials "(changed with 'desktop password' on $(date '+%Y-%m-%d'); not stored here)"
+    info 'Password changed. It is kept across stops and rebuilds.'
+}
+
+welcome() {
+    echo '==================== Ubuntu desktop ===================='
+    ctl status 2>/dev/null | sed -n '/^== Time/,/^$/p' || true
+    echo
+    connect
+    echo
+    echo 'More: desktop status | desktop why-stopped | desktop doctor'
+}
+
+doctor() {
+    echo '== Services'
+    for p in xrdp xrdp-sesman earlyoom dbus-daemon tailscaled; do
+        printf '%-14s %s\n' "$p" "$(running "$p" && echo running || echo 'NOT running')"
+    done
+    printf '%-14s %s\n' monitor "$(pgrep -f 'desktopctl.py monitor' > /dev/null && echo running || echo 'NOT running')"
+    echo
+    echo '== Listening'
+    ss -ltnp 2>/dev/null | grep -E ':3389 |:3350 ' || echo 'Remote Desktop port 3389 is NOT listening'
+    echo
+    echo '== Desktop sessions'
+    pgrep -a -u "$DESKTOP_USER" -f '(^|/)(Xorg|xfce4-session)( |$)' || echo 'none'
+    echo
+    echo "== /dev/shm: $(df -h --output=size /dev/shm | tail -n 1 | tr -d ' ')"
+    for f in /var/log/xrdp.log /var/log/xrdp-sesman.log /var/log/earlyoom.log /var/log/desktop-monitor.log; do
+        [[ -s $f ]] || continue
+        echo; echo "== $f (last 15 lines)"; tail -n 15 "$f"
+    done
+    echo
+    ctl status
+}
+
+restore_packages() {
+    need_root
+    local list=$PACKAGES/apt-manual.txt pkgs=()
+    [[ -s $list ]] || return 0
+    if [[ -d $PACKAGES/sources ]]; then cp -a "$PACKAGES/sources/." /etc/apt/sources.list.d/; fi
+    if [[ -d $PACKAGES/keyrings ]]; then install -d /etc/apt/keyrings; cp -a "$PACKAGES/keyrings/." /etc/apt/keyrings/; fi
+    mapfile -t pkgs < "$list"
+    info "Reinstalling ${#pkgs[@]} package(s) you installed with apt before the rebuild..."
+    {
+        date
+        apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y "${pkgs[@]}"
+    } >> "$LOGS/packages.log" 2>&1 || info "Some packages could not be reinstalled; see $LOGS/packages.log"
+}
+
+cmd=${1:-}
+shift || true
+case $cmd in
+    setup)
+        setup
+        if [[ ${1:-} == --workspace && -n ${2:-} ]]; then link_workspace "$2"; fi ;;
+    start) start "$@" ;;
+    stop) stop ;;
+    restart) stop; start ;;
+    status) ctl status "$@" ;;
+    why-stopped) ctl why-stopped "$@" ;;
+    connect) connect ;;
+    password) change_password ;;
+    welcome) welcome ;;
+    doctor) doctor ;;
+    presence) exec python3 "$DESKTOP_ROOT/lib/desktopctl.py" presence "$@" ;;
+    panel) exec python3 "$DESKTOP_ROOT/lib/desktopctl.py" panel ;;
+    restore-packages) restore_packages ;;
+    shutdown-sessions) stop_sessions "${1:-10}" ;;
+    ''|-h|--help|help) usage ;;
+    *) usage; exit 2 ;;
+esac

@@ -1,4 +1,4 @@
-/windows/
-/.devcontainer/tailscale/
+# Link to the desktop's home folder (created in the Codespace for file transfer).
+/desktop-home
 __pycache__/
 *.pyc

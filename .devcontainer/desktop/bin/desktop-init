@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Main process of the container (devcontainer.json sets overrideCommand: false).
+# 1. Explains how the previous session ended (desktop why-stopped).
+# 2. Starts the desktop.
+# 3. On the stop signal, records it and lets desktop apps close cleanly.
+set -uo pipefail
+source /opt/desktop/lib/common.sh
+set +e
+
+log=/var/log/desktop-init.log
+exec >> "$log" 2>&1
+echo "=== $(date '+%F %T %Z') container started"
+
+on_stop() {
+    echo "=== $(date '+%F %T %Z') stop signal ($1)"
+    ctl stopping --signal "$1"
+    desktop shutdown-sessions 12
+    sync
+    exit 0
+}
+trap 'on_stop TERM' TERM
+trap 'on_stop INT' INT
+trap 'on_stop HUP' HUP
+
+# Leftovers from before the container stopped are stale now.
+rm -rf "$DESKTOP_RUN" "/run/user/$(desktop_uid)" /run/xrdp /run/dbus/pid /run/desktop.lock
+mkdir -p "$DESKTOP_RUN"
+
+install -d -m 0755 "$DESKTOP_DATA" "$STATE" "$LOGS"
+ctl boot
+desktop start --quiet || echo 'desktop start failed; postStartCommand retries it.'
+
+# Wait without blocking signals.
+sleep infinity &
+wait $!

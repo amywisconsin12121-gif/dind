@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# X session started by xrdp for the desktop user (from /etc/xrdp/startwm.sh).
+set -u
+
+# If memory runs out, desktop apps are closed before anything that keeps the
+# Codespace itself running (VS Code server, Remote Desktop).
+echo 300 > /proc/self/oom_score_adj 2>/dev/null || true
+
+[[ -r /etc/profile ]] && . /etc/profile
+[[ -r $HOME/.profile ]] && . "$HOME/.profile"
+
+uid=$(id -u)
+export XDG_RUNTIME_DIR=/run/user/$uid
+export XDG_SESSION_TYPE=x11
+export XDG_CURRENT_DESKTOP=XFCE
+export XDG_SESSION_DESKTOP=xfce
+export DESKTOP_SESSION=xfce
+export XDG_DATA_DIRS=$HOME/.local/share/flatpak/exports/share:/var/lib/flatpak/exports/share:/usr/local/share:/usr/share
+export NO_AT_BRIDGE=1
+# No GPU in a Codespace: render with the CPU and skip effects that cost bandwidth.
+export LIBGL_ALWAYS_SOFTWARE=1
+export MOZ_WEBRENDER=1
+
+# One D-Bus session bus at the standard path, so notifications can reach you.
+export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+if ! dbus-send --session --dest=org.freedesktop.DBus --type=method_call --print-reply \
+        /org/freedesktop/DBus org.freedesktop.DBus.GetId > /dev/null 2>&1; then
+    rm -f "$XDG_RUNTIME_DIR/bus"
+    dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --fork --nopidfile --syslog-only
+fi
+dbus-update-activation-environment --all > /dev/null 2>&1 || true
+
+# Sound over Remote Desktop (PipeWire + the xrdp module, loaded by autostart).
+for daemon in pipewire wireplumber pipewire-pulse; do
+    pgrep -u "$uid" -x "$daemon" > /dev/null || setsid "$daemon" > /dev/null 2>&1 &
+done
+
+# Flathub for installing more apps (per-user, so they persist in your home).
+if command -v flatpak > /dev/null && ! flatpak --user remotes 2>/dev/null | grep -q '^flathub'; then
+    (flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo \
+        > /dev/null 2>&1 &)
+fi
+
+xdg-user-dirs-update > /dev/null 2>&1 || true
+
+exec startxfce4

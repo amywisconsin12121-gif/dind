@@ -1,343 +1,165 @@
-# Welcome to windows-dind
+# Ubuntu desktop in GitHub Codespaces
 
-This repository includes the required files which allows you to run Windows 11 on GitHub Codespaces.
+A full Ubuntu 26.04 LTS desktop (XFCE) that runs **directly in the Codespace container** and is reached
+with Remote Desktop. It replaces the Windows virtual machine set-up, which is still available on the
+`main` branch.
 
-It installs Tailscale which allows you to Remote Desktop Protocol (RDP) into Windows 11.
-
-It is based on the [dockur/windows](https://github.com/dockur/windows) repository but contains customizations and optimizations for GitHub Codespaces.
-
-## Repaired Codespaces setup
-
-Create the Codespace from **your fork and the branch containing these fixes**. Choose the **4-core/16-GB machine**, the largest CPU/RAM configuration available to this account, with the most storage offered at that size. The old badge and CLI examples pointed to ItzLevvie's upstream repository, so they did not use changes in a fork.
-
-Once the terminal opens, run `start`. This checks working KVM acceleration and prepares a verified Microsoft Windows 11 Pro installation if no Windows disk exists. The author's newest Insider image expired on August 11, 2026, so new installations use supported non-evaluation media. Existing Windows disks are preserved. Open forwarded port **8006** to view setup, then connect using a GitHub CLI TCP tunnel or `start-tailscale`. The installer login is saved privately in `/workspaces/.windows-rdp/credentials.txt`.
-
-For passwords, Windows RDP configuration, an alternative local TCP tunnel, performance settings, and recovery instructions, see [the setup guide](docs/codespaces-setup.md). Run `windows-doctor` to collect VM, KVM, storage, and RDP diagnostics. [The investigation report](docs/investigation.md) explains the original failures and exactly what was tested.
-
-Windows data stays in `windows/` across devcontainer rebuilds. A VM that was running resumes when the Codespace starts; `stop` disables that automatic resume. The first installation needs **20 GiB of temporary staging space**, with installer extraction kept outside the persistent workspace. The script checks capacity and the Microsoft ISO checksum before proceeding. It exposes the maximum usable space on a separate disk-backed `/tmp` filesystem as a scratch drive, leaving host headroom. **Scratch contents are deleted when the Codespace stops or times out.** The boot disk remains in the workspace. Windows activation requires your own valid license.
+| | Windows VM (`main`) | Ubuntu desktop (this branch) |
+|---|---|---|
+| How it runs | Windows inside QEMU, inside Docker, inside the Codespace | Linux directly in the container, no virtual machine |
+| Memory for your apps | about 12.3 GB for the whole VM, Windows itself included | all of it, minus a 2.3 GB safety margin |
+| Free space shown | a 128 GB virtual disk on a ~32 GB real disk | the real disk, to the byte |
+| Space used by the system | ~13 GB right after installing Windows, then growing | 3.5 GB image; caches on the scratch disk |
+| Unexpected stops | no explanation | each stop recorded and explained |
 
 > [!CAUTION]
-> This repository should be used for development and testing purposes only. <br>
-> I am not responsible for any issues such as account suspensions or data loss.
+> For development and testing. GitHub's Codespaces terms allow use for developing the project in the
+> repository; misuse can cost you Codespaces access. Codespaces are deleted 30 days after their last use
+> by default, so back up anything important.
 
-## Table of Contents
-- [Images](#images)
-- [Usage](#usage)
-    - [Using the web version of GitHub (recommended)](#using-the-web-version-of-github-recommended)
-    - [Using the CLI version of GitHub (alternative)](#using-the-cli-version-of-github-alternative)
-- [Commands](#commands)
-- [Frequently Asked Questions (FAQ)](#frequently-asked-questions-faq)
-    - [Why did you create this repository?](#why-did-you-create-this-repository)
-    - [What machine types are available for GitHub Codespaces?](#what-machine-types-are-available-for-github-codespaces)
-    - [How many usage hours can I use GitHub Codespaces for free each month?](#how-many-usage-hours-can-i-use-github-codespaces-for-free-each-month)
-    - [What regions are available for my GitHub Codespaces?](#what-regions-are-available-for-my-github-codespaces)
-    - [How can I change the inactivity timeout for my GitHub Codespaces?](#how-can-i-change-the-inactivity-timeout-for-my-github-codespaces)
-    - [Why did you choose Tailscale over Ngrok for Remote Desktop Protocol (RDP)?](#why-did-you-choose-tailscale-over-ngrok-for-remote-desktop-protocol-rdp)
-    - [What are the steps to create my own system images?](#what-are-the-steps-to-create-my-own-system-images)
-        - [Requirements](#requirements)
-        - [Guide](#guide)
+## Start
 
-## Images
+1. Create a Codespace from **this branch** (Code → Codespaces → ⋯ → *New with options*). The
+   devcontainer asks for the 4-core / 16 GB machine for the best performance.
+2. Wait until the terminal shows **Ubuntu desktop is running** (the first build takes a few minutes).
+3. Connect with Remote Desktop, either way:
+   - **GitHub CLI tunnel** (nothing else to install): on your computer run
+     `gh codespace ports forward 3389:13389 --codespace YOUR_CODESPACE_NAME`, keep it running and connect
+     your Remote Desktop app to `localhost:13389`.
+   - **Tailscale** (usually lower latency): run `start-tailscale` in the Codespace terminal once, log in,
+     then connect to the address it prints. The login is remembered.
+4. Log in with the username and password from `cat /workspaces/.desktop/credentials.txt`
+   (change the password with `desktop password`).
+5. **Keep the Codespace's browser tab (or VS Code) open** while you use the desktop. See
+   [the idle timeout](#idle-timeout-keep-the-codespace-tab-open).
 
-Below are images of Windows 11 running on GitHub Codespaces:
+Remote Desktop apps: Windows *Remote Desktop Connection*, macOS *Windows App*, Linux Remmina or
+`xfreerdp3 /gfx`. Disconnecting keeps your session: reconnecting brings back your open apps.
 
-![Image](https://github.com/user-attachments/assets/561bb50d-eee8-46cb-9614-8d5a16a9296c)
+## What's included
 
-![Image](https://github.com/user-attachments/assets/3ec6ea7f-8664-4449-9495-c748ea29aef5)
+Firefox (Mozilla's own .deb, not a snap), LibreOffice Writer, Calc and Impress, Thunar file manager
+with archive support, Mousepad text editor, Atril PDF viewer, Ristretto image viewer, mpv, calculator,
+task manager, screenshots, terminal, Git and the GitHub CLI. Sound and clipboard work over Remote Desktop.
+Fonts include Arabic, emoji and Microsoft-compatible metrics.
 
-![Image](https://github.com/user-attachments/assets/3973420c-8732-4740-b280-ecd9aa808f3d)
+Install more:
 
-![Image](https://github.com/user-attachments/assets/e006bcd4-a265-417e-b535-20a1d7036dfc)
+- `sudo apt install PACKAGE`: packages you add are recorded and **reinstalled automatically after a
+  rebuild**.
+- Flatpak apps from Flathub: `flatpak install --user flathub APP` (stored in your home folder, so they
+  persist).
 
-## Usage
+## The status panel
 
-### Using the web version of GitHub (recommended)
+The right side of the taskbar always shows, refreshed every 10 seconds:
 
-Click on the button below:
+`⏱ 11h 42m left   💾 17.6 GB free   🧠 10.9 GB free`
 
-[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://github.com/codespaces/new)
+- **Time left** until GitHub's 12-hour maximum lifetime stops the Codespace. Orange under 1 hour, red
+  under 15 minutes, with notifications at 30, 10 and 3 minutes.
+- **Disk free**: the real free space of your persistent disk. Orange under 3 GB, red under 1 GB.
+- **Memory free**: available memory. Orange when it nears the memory guard.
 
-Select your fork, the repaired branch, and your desired machine size.
+Hover for details (stop time, idle timeout, scratch disk), click for the full report (`desktop status`).
 
-> [!NOTE]
-> See [Commands](#commands) for a full list of available commands.
+## Shutdowns: what can stop the Codespace, and how you know
 
----
+Every stop is recorded. After the Codespace starts again, `desktop why-stopped` (also shown in the
+terminal and by `desktop status`) tells you which cause it was and the evidence. `desktop why-stopped --all`
+shows the history.
 
-### Using the CLI version of GitHub (alternative)
+| Cause | Warning beforehand | What happens |
+|---|---|---|
+| **12-hour maximum lifetime** (GitHub stops every codespace after 12 hours, even in use) | countdown in the panel; notifications at 30, 10, 3 min | Codespace stops; start it again to continue |
+| **Idle timeout** (no activity *in the Codespace tab* for your timeout, default 30 min) | notification if you use the desktop while the tab isn't reporting your activity | Codespace stops |
+| **Memory almost full** | notification when memory gets low | the memory guard closes the app using the most memory; the Codespace keeps running |
+| **Disk almost full** | notifications at 3 GB and 1 GB free | apps may fail to save |
+| **Rebuild**, a stop from github.com or another device, your usage limit, GitHub maintenance | – | explained as such afterwards |
 
-Install [GitHub CLI](https://github.com/cli/cli/releases/latest), authenticate, and list the 4-core machines offered for your fork:
+If the machine stops without any stop signal, the report says so and shows the memory, disk and activity
+at the last check (every 15 seconds), so even a GitHub-side failure is identified as one.
 
-```sh
-gh api repos/YOUR_GITHUB_USERNAME/dind/codespaces/machines --jq '.machines | map(select(.cpus == 4)) | sort_by(.storage_in_bytes) | reverse | .[] | {name, cpus, memory_in_bytes, storage_in_bytes}'
-gh codespace create --repo YOUR_GITHUB_USERNAME/dind --branch YOUR_FIXED_BRANCH --machine standardLinux32gb
-gh codespace list --repo YOUR_GITHUB_USERNAME/dind
-```
+### Idle timeout: keep the Codespace tab open
 
-Use the name of the offered 4-core/16-GB machine with the largest storage allocation if it differs from `standardLinux32gb`. Replace the repository and branch with your fork and repaired branch.
+GitHub's idle timer counts activity in the Codespace's VS Code tab and terminals, not Remote Desktop
+traffic. So with only Remote Desktop open, the Codespace stops after your idle timeout even while you
+work. To prevent that, a VS Code task named **Desktop activity** starts automatically when the Codespace
+tab opens. It prints one line a minute **only while you are actually using the desktop**. When you stop
+using the desktop it prints nothing, and the idle timeout works normally. The panel's tooltip and
+`desktop status` show whether GitHub can see your desktop use.
+
+Set your idle timeout at <https://github.com/settings/codespaces>. Put the same number in
+`CODESPACE_IDLE_TIMEOUT_MINUTES` (see [Settings](#settings)) for more precise explanations.
+
+### Memory guard
+
+When available memory drops below the safety margin (15% of memory, at least 2 GB), the desktop app
+using the most memory is closed, a notification says which one, and the event is logged. Root processes
+(VS Code server, the Codespaces agent) and the desktop's own core (display, panel, window manager,
+Remote Desktop) are never closed. This keeps the Codespace alive instead of the machine killing it.
+
+## Storage
+
+| Where | What | Survives a stop | Survives a rebuild |
+|---|---|---|---|
+| `/workspaces/.desktop/home` = `/home/ubuntu` | your files, settings, Firefox profile, Flatpak apps | yes | yes |
+| `/workspaces/.desktop` (rest) | password, Remote Desktop certificate, Tailscale login, logs | yes | yes |
+| System disk | apt packages | yes | reinstalled automatically |
+| `/tmp` scratch disk (*Scratch* bookmark in the file manager) | app caches, big temporary files | **no** (erased) | – |
+
+- Numbers are real: there is no virtual disk image, so free space can't "fill up while looking empty".
+- Caches (browser cache, thumbnails) live on the scratch disk, so your persistent storage only grows
+  when you save something. Logs are size-limited.
+- `desktop status --fresh` shows what uses the space: home folder, Trash, Flatpak apps, repository.
+- **File transfer**: in VS Code's Explorer, the `desktop-home` folder is your desktop home folder.
+  Drag files in to upload; right-click → *Download* to download. Or use Firefox.
 
 ## Commands
 
-This repository contains a few helper scripts[^3] to get you started.
-
-[^3]: These helper scripts are located [here](https://github.com/ItzLevvie/dind/tree/main/.devcontainer/helpers).
-
-| Command | Description |
-| :-: | :-: |
-| start | Starts Windows 11 |
-| stop | Stops Windows 11 |
-| restart | Restarts Windows 11 |
-| /usr/local/bin/kill | Forcefully stops Windows 11; the absolute path avoids Bash's built-in kill |
-| reset --yes | Stops the VM and imports a clean copy of the original image, replacing Windows changes |
-| remove | Removes the `windows` container |
-| rebuild | Performs a full rebuild of your GitHub Codespaces |
-| start-tailscale | Starts Tailscale |
-| windows-doctor | Reports actual resource limits, KVM availability, VM logs, and the guest RDP listener |
-
-## Frequently Asked Questions (FAQ)
-
-### Why did you create this repository?
-
-This repository was inspired by many different YouTube videos:
-1) [Codespaces Windows 11 tutorial and playing](https://www.youtube.com/watch?v=ZxDTzAqBB1c) by [HyperNexus](https://www.youtube.com/@hyrnexs)
-2) [Installing Windows 11 on GitHub Codespaces](https://www.youtube.com/watch?v=PQv-1-qI9zg) by [LagLife](https://www.youtube.com/@laglife)
-3) [Installing Windows 10 on GitHub Codespaces!](https://www.youtube.com/watch?v=ffdYdsejzrY) by [Nashville](https://www.youtube.com/@MSNashville7)
-4) [[PATCHED] How to Create Windows QEMU VM from Codespaces - Free Windows VPS from Codespace](https://www.youtube.com/watch?v=-kzua2uEMC8) by [Paddi's Tech Stuff](https://www.youtube.com/@PaddisTechStuff)
-5) [How to Run Windows 10 Cloud PC on your Device using Github Codespace [New Method] [2025].](https://www.youtube.com/watch?v=Sg8m_hyNioI) by [JoyZoneTech](https://www.youtube.com/@JoyZoneTech)
-6) [How to Create a Free Windows 10 RDP on GitHub](https://www.youtube.com/watch?v=Pc9FgSvnI90) by [TechXploitz](https://www.youtube.com/@techxploitz)
-7) [Windows in a Github Codespace Dev Container](https://www.youtube.com/watch?v=o0c9DexUVpI) by [HashiQube DevOps Lab](https://www.youtube.com/@hashiqube)
-8) [Get FREE Windows RDP ✅ | New Github Method](https://www.youtube.com/watch?v=HykF03LxtwA) by [Earnastic](https://www.youtube.com/@earnastic)
-
-This repository was also inspired by many different websites:
-1) [Run Windows 10 for free in GitHub codespaces using QEMU](https://www.aih.app/2023/02/04/run-windows-10-for-free-in-github-codespaces-using-qemu/) by [Shreejal Maharjan](https://github.com/shreejalmaharjan-27)
-
----
-
-### What machine types are available for GitHub Codespaces?
-
-This account's maximum is **4 cores and 16 GB RAM**. The repaired devcontainer requests that size and gives Windows all 4 vCPUs. RAM is measured after existing host use, leaving at least 2 GiB available for the Codespace. The tested automatic allocation was about 12.3 GiB; 13-GiB and 13.6-GiB trials were externally terminated.
-
-Use `gh api repos/YOUR_GITHUB_USERNAME/dind/codespaces/machines` to check the storage allocation actually offered at that size. The usual `standardLinux32gb` allocation is 32 GB of persistent workspace storage. `/tmp` capacity varies by host; inspect `windows-doctor` rather than assuming the old upstream 118-GB figure applies.
-
-The repair uses actual filesystem measurements for its additional scratch disk and requires functional KVM. It cannot increase GitHub's physical disk allocation or supply KVM if the host does not expose it. See the [performance and storage guide](docs/codespaces-setup.md).
-
----
-
-### How many usage hours can I use GitHub Codespaces for free each month?
-
-GitHub Codespaces has different usage hours based on which plan your GitHub account uses.
-
-Below are the different usage hours for your GitHub Codespaces:
-
-| Machine Type | GitHub Free <br> (120 core hours per month) | GitHub Pro <br> (180 core hours per month) | Microsoft employees and partners <br> (unlimited core hours per month) |
-| :-: | :-: | :-: | :-: |
-| basicLinux32gb | 60 usage hours | 90 usage hours | unlimited usage hours |
-| standardLinux32gb | 30 usage hours | 45 usage hours | unlimited usage hours |
-| premiumLinux[^1] | 15 usage hours | 22.5 usage hours | unlimited usage hours |
-| largePremiumLinux[^1] | 7.5 usage hours | 11.25 usage hours | unlimited usage hours |
-| xLargePremiumLinux[^1][^2] | 3.75 usage hours | 5.625 usage hours | unlimited usage hours |
-
-> [!NOTE]
-> If you are on GitHub Free, you can use GitHub Codespaces for free (up to 60 usage hours per month). <br><br>
-> After this, you will need to provide your payment details to continue using GitHub Codespaces.
-
-> [!TIP]
-> GitHub has a formula to calculate your core hours. <br>
-> It is the **number of cores** multiplied by **how many hours you used a particular machine type**. <br><br>
-> For example:
-> - If you wanted to use `premiumLinux` (8 cores) for 2 hours then you calculate 8 * 2 = 16 core hours <br>
-> - If you wanted to use `premiumLinux` (8 cores) for 8 hours then you calculate 8 * 8 = 64 core hours
-
----
-
-### What regions are available for my GitHub Codespaces?
-
-Your GitHub Codespaces is deployed to one of several Microsoft Azure regions based on the location of your IP address.
-
-Below are the different Microsoft Azure regions available for your GitHub Codespaces:
-
-| Geography | Region | Location |
-| :-: | :-: | :-: |
-| Asia Pacific | Southeast Asia | Singapore |
-| Australia | Australia Central | Canberra |
-| Australia | Australia East | New South Wales |
-| Europe | West Europe | Netherlands |
-| India | Central India | Pune |
-| United Kingdom | UK South | London |
-| United States | East US | Virginia |
-| United States | East US 2 | Virginia |
-| United States | West US 2 | Washington |
-| United States | West US 3 | Arizona |
-
----
-
-### How can I change the inactivity timeout for my GitHub Codespaces?
-
-By default, your GitHub Codespaces has an inactivity timeout of 30 minutes.
-
-However, you can extend this inactivity timeout to a maximum of 240 minutes (4 hours) at [GitHub Codespaces — Settings](https://github.com/settings/codespaces) under `Default idle timeout`
-
----
-
-### Why did you choose Tailscale over Ngrok for Remote Desktop Protocol (RDP)?
-
-Tailscale has the lowest latency because all connections are peer-to-peer (P2P).
-
-Tailscale has [more features](https://tailscale.com/compare) than its competitors.
-
-Ngrok uses a tunnel server which increases the latency for your Remote Desktop Protocol (RDP) connections.
-
-Ngrok requires your payment details to allow TCP connections which is required for Remote Desktop Protocol (RDP) to properly work.
-
----
-
-### What are the steps to create my own system images?
-
-#### Requirements
-
-- Hyper-V with Secure Boot, Trusted Platform Module (TPM), and Network Adapter (Ethernet) disabled.
-- `Windows11_InsiderPreview_EnterpriseVL_x64_en-us_29599_1000.iso` from [Windows Insider Preview — ISOs](https://www.microsoft.com/en-us/software-download/windowsinsiderpreviewiso) is mounted as a DVD Drive on Hyper-V.
-- `virtio-win-1.9.57.iso` from [Red Hat Enterprise Linux 10 — AppStream](https://github.com/ItzLevvie/artifacts/releases/latest/download/virtio-win.iso) is mounted as a DVD Drive on Hyper-V.
-
----
-
-#### Guide
-
-1\) In the Windows 11 Setup where it says `Select language settings`:
-- press <kbd>Shift</kbd> + <kbd>F10</kbd>
-- type `regedit` and press <kbd>Enter</kbd>
-
-Create three registry entries at `HKEY_LOCAL_MACHINE\SYSTEM\Setup\LabConfig`:
-- `BypassSecureBootCheck` with a value of `1`
-- `BypassTPMCheck` with a value of `1`
-- `BypassRAMCheck` with a value of `1`
-
-> [!IMPORTANT]
-> These registry entries are read by Windows 11 Setup from `Windows11_InsiderPreview_EnterpriseVL_x64_en-us_29599_1000.iso\sources\winsetup.dll` which allows you to bypass the system requirements for Windows 11.
-
----
-
-2\) In the Windows 11 Setup where it says `Select location to install Windows 11`:
-- click `Load Driver`
-- uncheck `Hide drivers that aren't compatible with this computer's hardware`
-- click `Browse`
-- select `CD Drive (E:) virtio-win-1.9.57`
-- install `vioscsi` from `E:\vioscsi\w11\amd64\vioscsi.inf`
-
-> [!IMPORTANT]
-> This installs the required SCSI drivers to allow Windows 11 to boot on QEMU.
-
----
-
-3\) In the Windows 11 OOBE where it says `Is this the right country or region?`:
-- press <kbd>Shift</kbd> + <kbd>F10</kbd>
-- type `cd /d E:` and press <kbd>Enter</kbd>
-- type `virtio-win-gt-x64.msi` and press <kbd>Enter</kbd>
-- type `shutdown /r /t 0` and press <kbd>Enter</kbd>
-
-> [!IMPORTANT]
-> This installs all of the required paravirtualized drivers for Windows 11 to work properly on QEMU.
-
----
-
-4\) In the Windows 11 OOBE where it says `Is this the right country or region?`:
-- press <kbd>Shift</kbd> + <kbd>F10</kbd>
-- type `regedit` and press <kbd>Enter</kbd>
-
-Create one registry entry at `HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\Dwm`:
-- `ForceEffectMode` with a value of `2`
-
-> [!TIP]
-> This allows Windows 11 to force Mica and rounded corners. <br>
-> This registry entry is read by Windows 11 from `C:\Windows\System32\dwmcore.dll`
-
----
-
-5\) In the Windows 11 OOBE where it says `Is this the right country or region?`:
-- press <kbd>Shift</kbd> + <kbd>F10</kbd>
-- type `netsh advfirewall set allprofiles state off` and press <kbd>Enter</kbd>
-- type `regedit` and press <kbd>Enter</kbd>
-
-Create one registry entry at `HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services`:
-- `fDenyTSConnections` with a value of `0`
-
-> [!TIP]
-> This enables Remote Desktop Protocol (RDP).
-
-Create one registry entry at `HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Lsa`:
-- `LimitBlankPasswordUse` with a value of `0`
-
-> [!TIP]
-> This allows you to Remote Desktop Protocol (RDP) into Windows 11 with blank passwords.
-
----
-
-6\) In the Windows 11 OOBE where it says `Is this the right country or region?`:
-- press <kbd>Shift</kbd> + <kbd>F10</kbd>
-- type `powercfg /list` and press <kbd>Enter</kbd>
-- type `powercfg /setactive e9a42b02-d5df-448d-aa00-03f14749eb61` and press <kbd>Enter</kbd>
-- type `powercfg /getactivescheme` and press <kbd>Enter</kbd>
-- type `powercfg /change monitor-timeout-ac 0` and press <kbd>Enter</kbd>
-
-> [!TIP]
-> This sets the power plan to Ultimate Performance.
-
----
-
-7\) In the Windows 11 OOBE where it says `Is this the right country or region?`:
-- press <kbd>Shift</kbd> + <kbd>F10</kbd>
-- type `regedit` and press <kbd>Enter</kbd>
-
-Create one registry entry at `HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows\LanmanWorkstation`:
-- `AllowInsecureGuestAuth` with a value of `1`
-
-Create one registry entry at `HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\LanmanWorkstation\Parameters`:
-- `RequireSecuritySignature` with a value of `0`
-
-> [!TIP]
-> This allows you to access SMB shares.
-
----
-
-8\) In the Windows 11 OOBE where it says `Is this the right country or region?`:
-- press <kbd>Shift</kbd> + <kbd>F10</kbd>
-- type `regedit` and press <kbd>Enter</kbd>
-
-Create one registry entry at `HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE`:
-- `BypassNRO` with a value of `1`
-
-> [!TIP]
-> This allows you to create a local account on Windows 11.
-
----
-
-9\) In the Windows 11 OOBE where it says `Is this the right country or region?`:
-- press <kbd>Shift</kbd> + <kbd>F10</kbd>
-- type `cscript //nologo slmgr.vbs /skms azkms.core.windows.net` and press <kbd>Enter</kbd>
-- type `shutdown /s /t 0` and press <kbd>Enter</kbd>
-
-> [!TIP]
-> This allows you to activate Windows 11 Enterprise for free.
-
----
-
-10\) Hyper-V will store your VHDX file at `C:\ProgramData\Microsoft\Windows\Virtual Hard Disks\data.vhdx`
-
-You will have to send your VHDX file to your GitHub Codespaces using [GitHub CLI](https://github.com/cli/cli/releases/latest): `gh codespace cp --expand "C:\ProgramData\Microsoft\Windows\Virtual Hard Disks\data.vhdx" remote:/workspaces/github`
-
----
-
-11\) Your VHDX file will have to be converted to an IMG file for QEMU.
-
-`qemu-img convert -p -O raw -o preallocation=off data.vhdx windows/data.img`
-- `-p` forces QEMU to display the progress bar.
-- `-O raw` forces QEMU to convert to an IMG file.
-
----
-
-12\) You can upload your VHDX file to GitHub Releases.
-
-`7z a -mmt$(nproc --all) -mx9 -v1g data.7z data.vhdx`
-- `-mmt$(nproc --all)` forces 7-Zip to use all cores.
-- `-mx9` forces 7-Zip to use ultra compression.
-- `-v1g` forces 7-Zip to split the `data.7z` file into 1 GB chunks.
+| Command | Does |
+|---|---|
+| `desktop status [--fresh]` | time left, idle-timeout visibility, real storage and memory, last stop |
+| `desktop why-stopped [--all]` | why the last session(s) ended |
+| `desktop connect` | connection instructions |
+| `desktop password` | change the Remote Desktop password (kept across rebuilds) |
+| `desktop restart` / `desktop stop` / `desktop start` | restart / stop / start the desktop services |
+| `desktop doctor` | diagnostics: services, port, logs |
+| `start-tailscale` | connect to your Tailscale network |
+
+## Settings
+
+`/workspaces/.desktop/settings.env` (edit with `sudo mousepad /workspaces/.desktop/settings.env`, then
+`sudo desktop restart`):
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `TIMEZONE` | `TZ` from devcontainer.json (`Asia/Amman`) | clock time zone |
+| `CODESPACE_IDLE_TIMEOUT_MINUTES` | unknown | your idle timeout, for precise warnings and explanations |
+| `MEMORY_GUARD` | `on` | `off` disables the memory guard |
+| `MEMORY_GUARD_MIN_AVAILABLE_MB` | 15% of memory, at least 2048 | the memory safety margin |
+
+## Performance
+
+- Use the 4-core / 16 GB machine (default here) and a region close to you.
+- Remote Desktop uses the RemoteFX graphics pipeline (xrdp 0.10). In Windows' *Remote Desktop
+  Connection*, set *Experience → LAN* for the smoothest picture.
+- Tailscale connects directly (peer-to-peer) when possible; `tailscale ping YOUR_COMPUTER` shows whether it does.
+- There is no GPU: video and 3D are rendered by the CPU. Window effects are off to save CPU and bandwidth.
+- An idle desktop with Firefox and LibreOffice open uses under 1% CPU.
+
+## Limits you should know
+
+- GitHub's free plan includes 120 core hours (30 hours on the 4-core machine, 60 on 2-core) and
+  15 GB-month of storage per month. For more hours, set `hostRequirements` in
+  `.devcontainer/devcontainer.json` to 2 cpus / 8gb.
+- Remote Desktop drive redirection isn't available (Ubuntu builds xrdp without it); use the
+  `desktop-home` folder in VS Code or Firefox to move files.
+- The first login to Firefox and LibreOffice shows their own welcome screens once.
+
+## Testing
+
+- `python3 tests/test_desktopctl.py`: unit tests for the stop explanations, panel and storage logic.
+- `sudo tests/codespace-sim.sh create|stop|kill|start|rebuild|destroy`: runs the image locally the way
+  Codespaces does (separate persistent and scratch disks, the same lifecycle commands) to test stops,
+  restarts and rebuilds.

@@ -1,0 +1,4 @@
+# snapd cannot run in a container. Never install it or snap wrapper packages.
+Package: snapd
+Pin: release a=*
+Pin-Priority: -10

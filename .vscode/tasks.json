@@ -1,0 +1,26 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            // GitHub's idle timeout only sees activity in this Codespace tab, not in
+            // Remote Desktop. This prints one line a minute while you really use the
+            // desktop, so GitHub sees you are there. When you stop using the desktop
+            // it prints nothing and the idle timeout works as usual.
+            "label": "Desktop activity",
+            "type": "shell",
+            "command": "desktop presence",
+            "isBackground": true,
+            "problemMatcher": [],
+            "runOptions": {
+                "runOn": "folderOpen",
+                "instanceLimit": 1
+            },
+            "presentation": {
+                "reveal": "silent",
+                "panel": "dedicated",
+                "showReuseMessage": false,
+                "close": false
+            }
+        }
+    ]
+}

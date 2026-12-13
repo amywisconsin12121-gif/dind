@@ -1,0 +1,4 @@
+#!/bin/sh
+# Called by earlyoom after it closed an app because memory was almost full.
+# Records the event (shown by "desktop status") and notifies the desktop.
+exec python3 /opt/desktop/lib/desktopctl.py event memory-guard

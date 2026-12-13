@@ -1,39 +1,50 @@
 {
-    "name": "Windows 11 + KVM + Tailscale RDP",
+    "name": "Ubuntu 26.04 desktop (XFCE + Remote Desktop)",
     "build": {
-        "dockerfile": "Dockerfile"
+        "dockerfile": "Dockerfile",
+        "context": "."
     },
-    "mounts": [
-        "source=var-lib-docker,target=/var/lib/docker,type=volume"
-    ],
-    "forwardPorts": [
-        8006
-    ],
-    "portsAttributes": {
-        "8006": {
-            "label": "Windows setup console",
-            "protocol": "http",
-            "onAutoForward": "notify"
-        }
-    },
-    "capAdd": [
-        "ALL"
-    ],
-    "securityOpt": [
-        "seccomp=unconfined"
-    ],
-    "privileged": true,
+    // The image's own main process runs: it starts the desktop and records
+    // every stop signal, so each stop can be explained (desktop why-stopped).
+    "overrideCommand": false,
     "init": true,
-    "containerUser": "root",
-    "remoteUser": "root",
-    "workspaceMount": "source=${localWorkspaceFolder},target=/workspaces/github,type=bind,consistency=cached",
-    "workspaceFolder": "/workspaces/github",
+    // Needed for: the home-folder bind mount, /dev/shm resizing, Flatpak,
+    // AppImages (FUSE) and Tailscale's network device.
+    "privileged": true,
+    "runArgs": ["--shm-size=2g"],
+    "containerEnv": {
+        "TZ": "Asia/Amman",
+        "DESKTOP_DATA": "/workspaces/.desktop"
+    },
+    // Best performance: the 4-core / 16 GB machine. For twice as many free
+    // hours per month, change to 2 cpus / 8gb.
     "hostRequirements": {
         "cpus": 4,
         "memory": "16gb",
         "storage": "32gb"
     },
-    "onCreateCommand": "bash .devcontainer/onCreateCommand.sh",
-    "postStartCommand": "bash .devcontainer/postStartCommand.sh",
-    "waitFor": "postStartCommand"
+    "remoteUser": "root",
+    "portsAttributes": {
+        "3389": {
+            "label": "Remote Desktop (use gh codespace ports forward)",
+            "onAutoForward": "silent"
+        }
+    },
+    "onCreateCommand": "desktop setup --workspace '${containerWorkspaceFolder}'",
+    "postCreateCommand": "desktop restore-packages",
+    "postStartCommand": "desktop start",
+    "postAttachCommand": "desktop welcome",
+    "waitFor": "postStartCommand",
+    "customizations": {
+        "vscode": {
+            "settings": {
+                // Runs the "Desktop activity" task when the Codespace opens, so
+                // GitHub's idle timer counts your Remote Desktop use.
+                "task.allowAutomaticTasks": "on"
+            }
+        },
+        "codespaces": {
+            "openFiles": ["README.md"]
+        }
+    }
 }

@@ -1,0 +1,4 @@
+# Prefer Mozilla's Firefox .deb over Ubuntu's snap wrapper package.
+Package: *
+Pin: origin packages.mozilla.org
+Pin-Priority: 1000

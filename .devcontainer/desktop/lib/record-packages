@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# APT hook: remember the packages and APT sources you add, so that a rebuild of
+# the Codespace (which recreates the system disk) reinstalls them automatically.
+set -euo pipefail
+data=${DESKTOP_DATA:-/workspaces/.desktop}
+[[ -d $data ]] || exit 0
+base=/opt/desktop/baseline
+out=$data/packages
+mkdir -p "$out"
+apt-mark showmanual | LC_ALL=C sort -u | LC_ALL=C comm -23 - "$base/apt-manual.txt" > "$out/apt-manual.txt.new"
+mv "$out/apt-manual.txt.new" "$out/apt-manual.txt"
+for kind in sources keyrings; do
+    case $kind in
+        sources) dir=/etc/apt/sources.list.d ;;
+        keyrings) dir=/etc/apt/keyrings ;;
+    esac
+    rm -rf "${out:?}/$kind"
+    mkdir -p "$out/$kind"
+    [[ -d $dir ]] || continue
+    for f in "$dir"/*; do
+        [[ -f $f ]] || continue
+        grep -qxF "$f" "$base/$kind.txt" || cp -a "$f" "$out/$kind/"
+    done
+done
