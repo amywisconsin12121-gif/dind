@@ -25,6 +25,15 @@ rm -f /etc/xrdp/cert.pem /etc/xrdp/key.pem /etc/xrdp/rsakeys.ini
 install -m 0644 "$D"/defaults/xfconf/*.xml /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/
 python3 "$D/build/xfconf-defaults.py"
 install -m 0644 "$D/defaults/mimeapps.list" /etc/xdg/mimeapps.list
+# Start menu: favourites that are installed; no lock screen or user switching here.
+wm=/etc/xdg/xfce4/whiskermenu/defaults.rc
+install -d "$(dirname "$wm")"
+touch "$wm"
+grep -vE '^(favorites|show-command-lockscreen|show-command-switchuser)=' "$wm" > "$wm.new" || true
+printf '%s\n' \
+    'favorites=firefox.desktop,xfce4-file-manager.desktop,xfce4-terminal-emulator.desktop,libreoffice-writer.desktop,libreoffice-calc.desktop,org.xfce.mousepad.desktop' \
+    'show-command-lockscreen=false' 'show-command-switchuser=false' >> "$wm.new"
+mv "$wm.new" "$wm"
 printf 'WebBrowser=firefox\nFileManager=thunar\nTerminalEmulator=xfce4-terminal\n' > /etc/xdg/xfce4/helpers.rc
 
 # Autostart programs that need hardware or systemd, which a container has not.

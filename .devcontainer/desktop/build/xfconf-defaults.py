@@ -38,7 +38,7 @@ def set_props(channel, values):
 
 set_props("xsettings", {
     "/Net/ThemeName": ("string", "Greybird-dark"),
-    "/Net/IconThemeName": ("string", "elementary-Xfce-dark"),
+    "/Net/IconThemeName": ("string", "elementary-xfce-dark"),
     "/Gtk/FontName": ("string", "Noto Sans 10"),
     "/Gtk/MonospaceFontName": ("string", "Noto Sans Mono 10"),
     "/Gtk/CursorThemeName": ("string", "Adwaita"),
