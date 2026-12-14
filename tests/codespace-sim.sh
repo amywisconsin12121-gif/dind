@@ -20,6 +20,8 @@ SIMDIR=${WS%/}.sim
 new_boot_id() { mkdir -p "$SIMDIR"; cat /proc/sys/kernel/random/uuid > "$SIMDIR/boot_id"; }
 
 lifecycle() {
+    # Codespaces adds a login script that reads variables unset in a desktop session.
+    docker exec "$NAME" sh -c 'printf "%s\n" "[ -n \"\$SSH_CONNECTION\" ] && true" > /etc/profile.d/codespaces.sh'
     docker exec "$NAME" desktop setup --workspace "/workspaces/$REPO_NAME"   # onCreateCommand
     docker exec "$NAME" desktop restore-packages                            # postCreateCommand
     docker exec "$NAME" desktop start                                       # postStartCommand

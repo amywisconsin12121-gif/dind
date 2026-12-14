@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
 # X session started by xrdp for the desktop user (from /etc/xrdp/startwm.sh).
-set -u
+# No "set -u" or "set -e": this sources system profile scripts, including
+# GitHub's /etc/profile.d/codespaces.sh, which reads variables that are unset in
+# a Remote Desktop session. Any error here would end the session at login.
 
 # If memory runs out, desktop apps are closed before anything that keeps the
 # Codespace itself running (VS Code server, Remote Desktop).
 echo 300 > /proc/self/oom_score_adj 2>/dev/null || true
 
-[[ -r /etc/profile ]] && . /etc/profile
+# Not /etc/profile: in a Codespace it also runs GitHub's login scripts, which
+# are written for terminals, not desktop sessions.
+export XDG_CONFIG_DIRS=/etc/xdg
+export PATH="$HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games"
 [[ -r $HOME/.profile ]] && . "$HOME/.profile"
 
 uid=$(id -u)

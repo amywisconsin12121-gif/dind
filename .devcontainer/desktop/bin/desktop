@@ -122,6 +122,40 @@ ensure_cache() {
     fi
 }
 
+# In a Codespace the home folder was once found owned by root, which stops the
+# desktop from starting (XFCE cannot write its settings). Every start gives any
+# root-owned file in the home folder and the cache folders back to the user.
+# Python's lchown is used directly instead of the chown command.
+repair_ownership() {
+    python3 - "$(desktop_uid)" "$(id -g "$DESKTOP_USER")" "$DESKTOP_DATA/home" \
+        "$DESKTOP_SCRATCH/desktop-cache-$DESKTOP_USER" "$DESKTOP_SCRATCH/Scratch" <<'PY'
+import os
+import sys
+
+uid, gid = int(sys.argv[1]), int(sys.argv[2])
+fixed = failed = 0
+for top in sys.argv[3:]:
+    if not os.path.isdir(top) or os.path.islink(top):
+        continue
+    dev = os.lstat(top).st_dev
+    for root, dirs, files in os.walk(top):
+        dirs[:] = [d for d in dirs if os.lstat(os.path.join(root, d)).st_dev == dev]
+        for path in [root] + [os.path.join(root, n) for n in dirs + files]:
+            try:
+                if os.lstat(path).st_uid == 0:
+                    os.lchown(path, uid, gid)
+                    fixed += 1
+                    if os.lstat(path).st_uid == 0:
+                        failed += 1
+            except OSError:
+                failed += 1
+if fixed:
+    print(f"Gave {fixed} root-owned item(s) in the home folder back to the desktop user.")
+if failed:
+    print(f"WARNING: {failed} item(s) in the home folder could not be given to the desktop user.")
+PY
+}
+
 ensure_tls() {
     install -d -m 0700 "$SECRETS/xrdp"
     if [[ ! -s $SECRETS/xrdp/key.pem || ! -s $SECRETS/xrdp/cert.pem ]]; then
@@ -164,6 +198,7 @@ setup() {
     ensure_password
     ensure_home
     ensure_cache
+    repair_ownership
     ensure_tls
     ensure_runtime
 }
