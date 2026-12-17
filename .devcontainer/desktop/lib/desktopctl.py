@@ -680,12 +680,18 @@ def cmd_why(args) -> int:
 
 def cmd_status(args) -> int:
     if args.fresh:
-        write_json(STATE / "usage.json", measure_usage())
+        usage = measure_usage()
+        try:
+            write_json(STATE / "usage.json", usage)
+        except PermissionError:
+            # The desktop user can measure usage but the monitor owns the cache.
+            pass
+    else:
+        usage = read_json(STATE / "usage.json", {}) or {}
     mem = meminfo()
     d = disk(DATA) or {}
     s = disk(SCRATCH)
     r = disk(Path("/"))
-    usage = read_json(STATE / "usage.json", {}) or {}
     left = lifetime_left()
     started = codespace_started()
     timeout = idle_timeout_minutes()

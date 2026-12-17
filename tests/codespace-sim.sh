@@ -43,8 +43,15 @@ create_container() {
     ensure_workspaces_fs
     [[ -s $SIMDIR/boot_id ]] || new_boot_id
     if [[ ! -d $WS/$REPO_NAME ]]; then
-        cp -a . "$WS/$REPO_NAME"
-        rm -rf "$WS/$REPO_NAME/.sim"
+        # The default destination is inside .sim. Exclude it before copying,
+        # along with local Git metadata and the desktop home shortcut.
+        local stage rel
+        stage=$(mktemp -d "$WS/.repo.XXXXXXXX")
+        rel=$(realpath --relative-to="$PWD" "$WS")
+        tar --exclude=./.sim --exclude=./.git --exclude=./desktop-home \
+            --exclude="./$rel" --exclude="./$rel.img" --exclude="./$rel.sim" -cf - . |
+            tar -C "$stage" -xf -
+        mv -T "$stage" "$WS/$REPO_NAME"
     fi
     # shellcheck disable=SC2086  # SIM_DOCKER_ARGS is meant to split into arguments
     docker run -d --name "$NAME" --hostname codespaces-sim --privileged --init --shm-size=2g \

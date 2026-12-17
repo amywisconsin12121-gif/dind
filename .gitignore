@@ -1,4 +1,5 @@
 # Link to the desktop's home folder (created in the Codespace for file transfer).
 /desktop-home
+/.sim/
 __pycache__/
 *.pyc

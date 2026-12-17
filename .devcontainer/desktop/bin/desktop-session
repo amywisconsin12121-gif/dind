@@ -1,8 +1,15 @@
 #!/usr/bin/env bash
 # X session started by xrdp for the desktop user (from /etc/xrdp/startwm.sh).
-# No "set -u" or "set -e": this sources system profile scripts, including
-# GitHub's /etc/profile.d/codespaces.sh, which reads variables that are unset in
-# a Remote Desktop session. Any error here would end the session at login.
+# The user's profile can reference unset variables or return a nonzero status.
+# Do not end the session on either condition.
+
+# Codespaces can give the persistent home back to root after postStartCommand.
+# A root-owned 0700 .config prevents xfconfd from loading the failsafe session.
+# Check before reading the user's profile. Healthy logins skip the directory scan.
+if [[ ! -O $HOME || ( -d $HOME/.config && ! -O $HOME/.config ) ]]; then
+    /usr/bin/sudo -n -- /opt/desktop/bin/desktop repair-home ||
+        echo 'Desktop home repair failed. Run desktop start in the Codespace terminal.' >&2
+fi
 
 # If memory runs out, desktop apps are closed before anything that keeps the
 # Codespace itself running (VS Code server, Remote Desktop).

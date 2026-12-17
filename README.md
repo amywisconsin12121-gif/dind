@@ -36,6 +36,13 @@ with Remote Desktop. It replaces the Windows virtual machine set-up, which is st
 Remote Desktop apps: Windows *Remote Desktop Connection*, macOS *Windows App*, Linux Remmina or
 `xfreerdp3 /gfx`. Disconnecting keeps your session: reconnecting brings back your open apps.
 
+### If XFCE reports “Unable to load a failsafe session”
+
+If Remote Desktop accepts your login and shows this message, click **Quit**.
+In the Codespace terminal, run `desktop start` and sign in again. This checks
+the home folder without resetting the password. A new desktop session also
+repairs root-owned home and configuration folders before XFCE starts.
+
 ## What's included
 
 Firefox (Mozilla's own .deb, not a snap), LibreOffice Writer, Calc and Impress, Thunar file manager

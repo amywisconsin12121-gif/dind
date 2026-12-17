@@ -11,8 +11,10 @@ import sys
 import tempfile
 import time
 import unittest
+from argparse import Namespace
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 TMP = tempfile.mkdtemp()
@@ -144,6 +146,18 @@ class StateFiles(unittest.TestCase):
         self.assertEqual(ctl.idle_timeout_minutes(), 45)
         self.assertEqual(ctl.settings()["X"], "y")
         Path(TMP, "settings.env").unlink()
+
+    def test_fresh_status_without_cache_write_access(self):
+        cache = Path(TMP, "state/usage.json")
+        self.addCleanup(cache.unlink, missing_ok=True)
+        ctl.write_json(cache, {"home": GB})
+        out = io.StringIO()
+        with patch.object(ctl, "measure_usage", return_value={"home": 2 * GB}), \
+                patch.object(ctl, "write_json", side_effect=PermissionError), \
+                patch.object(ctl, "desktop_idle_seconds", return_value=None), redirect_stdout(out):
+            self.assertEqual(ctl.cmd_status(Namespace(fresh=True)), 0)
+        self.assertRegex(out.getvalue(), r"your home folder:\s+2\.0 GB")
+        self.assertEqual(ctl.read_json(cache), {"home": GB})
 
     def test_panel_output(self):
         ctl.write_json(Path(TMP, "state/codespace.json"), {"boot_id": "x", "started_at": time.time() - 2 * H})

@@ -278,10 +278,15 @@ wait_for_rdp() {
     return 1
 }
 
-start() {
+# desktop-init starts the desktop while Codespaces can be running onCreate.
+# Serialize both entry points so only one creates the first login and TLS keys.
+lock_desktop() {
     need_root
-    exec 9> /run/desktop.lock
+    exec 9>> /run/desktop.lock
     flock -w 120 9 || fail 'Another desktop command is still running.'
+}
+
+start() {
     setup
     ensure_shm
     start_services
@@ -305,9 +310,6 @@ stop_sessions() {
 }
 
 stop() {
-    need_root
-    exec 9> /run/desktop.lock
-    flock -w 120 9 || fail 'Another desktop command is still running.'
     stop_sessions 20
     pkill -x xrdp 2>/dev/null || true
     pkill -x xrdp-sesman 2>/dev/null || true
@@ -401,10 +403,14 @@ restore_packages() {
 cmd=${1:-}
 shift || true
 case $cmd in
+    setup|start|stop|restart|password|repair-home) lock_desktop ;;
+esac
+case $cmd in
     setup)
         setup
         if [[ ${1:-} == --workspace && -n ${2:-} ]]; then link_workspace "$2"; fi ;;
     start) start "$@" ;;
+    repair-home) repair_ownership ;;
     stop) stop ;;
     restart) stop; start ;;
     status) ctl status "$@" ;;
